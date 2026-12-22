@@ -1,4 +1,8 @@
-export const API_URL = import.meta.env.VITE_API_URL || '/api';
+const RAW_API_URL = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
+
+export const API_URL = RAW_API_URL
+  ? (RAW_API_URL.endsWith('/api') ? RAW_API_URL : `${RAW_API_URL}/api`)
+  : '/api';
 
 export const API_BASE = API_URL.replace(/\/api\/?$/, '');
 
@@ -151,8 +155,14 @@ export function resolveMediaUrl(path?: string | null): string {
 }
 
 export function buildNotificationWsUrl(userId: number, token?: string | null): string {
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const baseUrl = `${protocol}//${window.location.host}/api/notificaciones/ws/${userId}`;
+  let wsBase: string;
+  if (API_BASE.startsWith('http://') || API_BASE.startsWith('https://')) {
+    wsBase = API_BASE.replace(/^http/, 'ws');
+  } else {
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    wsBase = `${protocol}//${window.location.host}`;
+  }
+  const baseUrl = `${wsBase}/api/notificaciones/ws/${userId}`;
   if (token) {
     return `${baseUrl}?token=${encodeURIComponent(token)}`;
   }

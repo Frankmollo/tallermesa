@@ -52,6 +52,15 @@ def _ensure_simulation_enabled() -> None:
         raise HTTPException(status_code=403, detail="Simulación de pagos deshabilitada")
 
 
+def _is_simulation_enabled() -> bool:
+    return os.getenv("ENABLE_PAYMENT_SIMULATION", "false").lower() == "true"
+
+
+def _has_real_stripe_key() -> bool:
+    key = (stripe.api_key or "").strip()
+    return bool(key) and key != "sk_test_placeholder" and key.startswith(("sk_test_", "sk_live_"))
+
+
 def _upsert_active_subscription(
     db: Session,
     usuario_id: int,
@@ -215,7 +224,7 @@ def _parse_stripe_webhook_event(payload: bytes, sig_header: Optional[str]) -> di
 
 
 @router.post("/create-checkout-session")
-def create_checkout_session(
+async def create_checkout_session(
     app_id: int,
     comprador_id: Optional[int] = None,
     db: Session = Depends(get_db),
@@ -240,6 +249,26 @@ def create_checkout_session(
         db.commit()
         db.refresh(nueva_tx)
 
+        frontend_base = os.getenv("FRONTEND_URL", FRONTEND_URL).rstrip("/")
+
+        if not _has_real_stripe_key() and _is_simulation_enabled():
+            nueva_tx.stripe_session_id = f"cs_simulated_{nueva_tx.id}"
+            db.commit()
+            await _complete_purchase_transaction(
+                db=db,
+                tx=nueva_tx,
+                seller_title="¡Nueva Venta (Modo Demo)!",
+                seller_message=f"Has vendido '{aplicacion.titulo}' por Bs. {aplicacion.precio_venta}.",
+                buyer_title="¡Compra Completada!",
+                buyer_message=f"Tu licencia digital para '{aplicacion.titulo}' ya está disponible en Mis Compras.",
+                only_if_pending=True,
+            )
+            return {
+                "checkout_url": f"{frontend_base}/compras?success=true&simulated=true",
+                "simulated": True,
+                "clave_licencia": nueva_tx.clave_licencia,
+            }
+
         precio_centavos = round(float(aplicacion.precio_venta) * 100)
         session = stripe.checkout.Session.create(
             payment_method_types=["card"],
@@ -257,8 +286,8 @@ def create_checkout_session(
                 }
             ],
             mode="payment",
-            success_url=f"{FRONTEND_URL}/compras?success=true&session_id={{CHECKOUT_SESSION_ID}}",
-            cancel_url=f"{FRONTEND_URL}/app/{aplicacion.id}?canceled=true",
+            success_url=f"{frontend_base}/compras?success=true&session_id={{CHECKOUT_SESSION_ID}}",
+            cancel_url=f"{frontend_base}/app/{aplicacion.id}?canceled=true",
             client_reference_id=str(nueva_tx.id),
         )
 
@@ -272,12 +301,31 @@ def create_checkout_session(
 
 
 @router.post("/create-subscription-session")
-def create_subscription_session(
+async def create_subscription_session(
     usuario_id: Optional[int] = None,
     db: Session = Depends(get_db),
     current_user: models.Usuario = Depends(get_current_user),
 ):
     try:
+        frontend_base = os.getenv("FRONTEND_URL", FRONTEND_URL).rstrip("/")
+
+        if not _has_real_stripe_key() and _is_simulation_enabled():
+            _activate_premium_subscription(
+                db=db,
+                usuario_id=current_user.id,
+                customer_id=f"cus_simulated_{current_user.id}",
+            )
+            await enviar_notificacion(
+                db,
+                current_user.id,
+                "¡Bienvenido a Premium!",
+                "Tu suscripción Premium (Modo Demo) fue activada correctamente.",
+            )
+            return {
+                "checkout_url": f"{frontend_base}/perfil?premium=true&simulated=true",
+                "simulated": True,
+            }
+
         session = stripe.checkout.Session.create(
             payment_method_types=["card"],
             line_items=[
@@ -295,8 +343,8 @@ def create_subscription_session(
                 }
             ],
             mode="subscription",
-            success_url=f"{FRONTEND_URL}/perfil?premium=true&session_id={{CHECKOUT_SESSION_ID}}",
-            cancel_url=f"{FRONTEND_URL}/perfil?canceled=true",
+            success_url=f"{frontend_base}/perfil?premium=true&session_id={{CHECKOUT_SESSION_ID}}",
+            cancel_url=f"{frontend_base}/perfil?canceled=true",
             client_reference_id=f"{SUBSCRIPTION_PREFIX}{current_user.id}",
         )
         return {"checkout_url": session.url}

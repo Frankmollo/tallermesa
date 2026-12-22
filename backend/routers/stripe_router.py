@@ -264,7 +264,7 @@ async def create_checkout_session(
                 only_if_pending=True,
             )
             return {
-                "checkout_url": f"{frontend_base}/compras?success=true&simulated=true",
+                "checkout_url": "/compras?success=true&simulated=true",
                 "simulated": True,
                 "clave_licencia": nueva_tx.clave_licencia,
             }
@@ -322,7 +322,7 @@ async def create_subscription_session(
                 "Tu suscripción Premium (Modo Demo) fue activada correctamente.",
             )
             return {
-                "checkout_url": f"{frontend_base}/perfil?premium=true&simulated=true",
+                "checkout_url": "/perfil?premium=true&simulated=true",
                 "simulated": True,
             }
 

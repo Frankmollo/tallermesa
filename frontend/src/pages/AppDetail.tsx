@@ -39,6 +39,7 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { API_URL, apiFetch, resolveMediaUrl } from '../config/api';
 import AIChatbot from '../components/AIChatbot';
+import CheckoutModal from '../components/CheckoutModal';
 import ConfirmModal from '../components/ConfirmModal';
 import LoadingState from '../components/LoadingState';
 import ReactMarkdown from 'react-markdown';
@@ -210,7 +211,8 @@ const AppDetail: React.FC = () => {
     appId: id,
     tab: 'structure'
   });
-  const [loadingPurchase, setLoadingPurchase] = useState(false);
+  const [loadingPurchase] = useState(false);
+  const [showCheckoutModal, setShowCheckoutModal] = useState(false);
   const [showInquiryModal, setShowInquiryModal] = useState(false);
   const [inquiryMessage, setInquiryMessage] = useState('');
   const [inquiryBudget, setInquiryBudget] = useState('');
@@ -387,28 +389,12 @@ const AppDetail: React.FC = () => {
     }
   };
 
-  const handlePurchaseClick = async () => {
+  const handlePurchaseClick = () => {
     if (!user) {
       setShowAuthPrompt(true);
       return;
     }
-
-    setLoadingPurchase(true);
-    try {
-      const res = await apiFetch(`${API_URL}/stripe/create-checkout-session?app_id=${app.id}&comprador_id=${user.id}`, {
-        method: 'POST'
-      });
-      const data = await res.json();
-      if (res.ok && data.checkout_url) {
-        window.location.href = data.checkout_url;
-      } else {
-        showToast(data.detail || 'Error al iniciar pago.', 'error');
-      }
-    } catch {
-      showToast('Error de conexión al procesar el pago.', 'error');
-    } finally {
-      setLoadingPurchase(false);
-    }
+    setShowCheckoutModal(true);
   };
 
   const handleReport = async () => {
@@ -1553,6 +1539,23 @@ const AppDetail: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {user && app && showCheckoutModal && (
+        <CheckoutModal
+          isOpen={showCheckoutModal}
+          appId={app.id}
+          appTitle={app.titulo}
+          appPrice={Number(app.precio_venta)}
+          sellerName={vendedor?.nombre || 'Desarrollador F.I.C.C.T.'}
+          buyerId={user.id}
+          buyerName={user.nombre}
+          onClose={() => setShowCheckoutModal(false)}
+          onComplete={() => {
+            setShowCheckoutModal(false);
+            navigate('/compras');
+          }}
+        />
       )}
 
       <ConfirmModal

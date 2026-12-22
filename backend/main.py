@@ -58,6 +58,7 @@ def _configure_cors(application: FastAPI) -> None:
     application.add_middleware(
         CORSMiddleware,
         allow_origins=_resolve_allowed_origins(),
+        allow_origin_regex=r"^https://[a-z0-9-]+\.onrender\.com$",
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],

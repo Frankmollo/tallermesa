@@ -679,6 +679,7 @@ def download_app_code(
         )
         clave_licencia = (tx.clave_licencia if tx and tx.clave_licencia else "LICENCIA-AUTORIZADA-NEXUSAPP")
         tipo_licencia = (tx.tipo_licencia if tx and tx.tipo_licencia else "COMERCIAL")
+        version_actual = app.versiones[0].numero_version if app.versiones else "1.0.0"
         slug = re.sub(r"[^a-z0-9]+", "_", (app.titulo or "app").lower()).strip("_") or f"app_{app.id}"
 
         readme_content = "\n".join([
@@ -688,7 +689,7 @@ def download_app_code(
             "",
             f"- **Tecnologías:** {app.tecnologia or 'No especificadas'}",
             f"- **Precio de licencia:** Bs. {app.precio_venta}",
-            f"- **Versión actual:** {app.version_actual or '1.0.0'}",
+            f"- **Versión actual:** {version_actual}",
             "",
             "## Certificado de Licencia",
             f"Consulta el archivo `LICENCIA_NEXUSAPP.txt` incluido en este paquete para tu clave `{clave_licencia}`.",
@@ -709,7 +710,7 @@ def download_app_code(
                 "app_id": app.id,
                 "titulo": app.titulo,
                 "tecnologia": app.tecnologia,
-                "version": app.version_actual or "1.0.0",
+                "version": version_actual,
                 "clave_licencia": clave_licencia,
                 "titular": current_user.correo,
                 "plataforma": "NexusApp Marketplace",

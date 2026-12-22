@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import zipfile
 
 import chromadb
+import httpx
 from dotenv import load_dotenv
 from groq import Groq
 
@@ -16,7 +17,54 @@ load_dotenv()
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
 GROQ_FALLBACK_MODEL = os.getenv("GROQ_FALLBACK_MODEL", "llama-3.1-8b-instant")
-client = Groq(api_key=GROQ_API_KEY) if GROQ_API_KEY else None
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
+GEMINI_FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3-flash-preview")
+
+
+class _GeminiClient:
+    def __init__(self, api_key: str) -> None:
+        self.api_key = api_key
+
+    def generate(self, payload: List[Dict[str, str]], model_name: str) -> str:
+        system_chunks: List[str] = []
+        contents: List[Dict[str, Any]] = []
+        for msg in payload:
+            role = msg.get("role", "user")
+            text = (msg.get("content") or "").strip()
+            if not text:
+                continue
+            if role == "system":
+                system_chunks.append(text)
+            else:
+                gemini_role = "model" if role == "assistant" else "user"
+                contents.append({"role": gemini_role, "parts": [{"text": text}]})
+        if not contents:
+            return ""
+
+        body: Dict[str, Any] = {
+            "contents": contents,
+            "generationConfig": {"temperature": 0.4, "maxOutputTokens": 2048},
+        }
+        if system_chunks:
+            body["systemInstruction"] = {"parts": [{"text": "\n\n".join(system_chunks)}]}
+
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={self.api_key}"
+        resp = httpx.post(url, json=body, timeout=30.0)
+        resp.raise_for_status()
+        data = resp.json()
+        candidates = data.get("candidates") or []
+        if not candidates:
+            return ""
+        parts = (candidates[0].get("content") or {}).get("parts") or []
+        return "".join(str(part.get("text") or "") for part in parts if isinstance(part, dict)).strip()
+
+
+client: Any = (
+    Groq(api_key=GROQ_API_KEY)
+    if GROQ_API_KEY
+    else (_GeminiClient(GEMINI_API_KEY) if GEMINI_API_KEY else None)
+)
 
 CHROMA_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "chroma_db")
 chroma_client = chromadb.PersistentClient(path=CHROMA_PATH)
@@ -137,11 +185,28 @@ def _request_chat_completion(
     messages: Optional[List[Dict[str, str]]] = None,
 ) -> str:
     payload = messages if messages is not None else [{"role": "user", "content": prompt}]
+
+    if isinstance(client, _GeminiClient):
+        gemini_models = [GEMINI_MODEL]
+        if GEMINI_FALLBACK_MODEL and GEMINI_FALLBACK_MODEL != GEMINI_MODEL:
+            gemini_models.append(GEMINI_FALLBACK_MODEL)
+        last_error: Optional[Exception] = None
+        for model_name in gemini_models:
+            try:
+                content = client.generate(payload, model_name)
+                if content.strip():
+                    return content
+            except Exception as exc:
+                last_error = exc
+        if last_error:
+            raise last_error
+        return ""
+
     models_to_try = [GROQ_MODEL]
     if GROQ_FALLBACK_MODEL and GROQ_FALLBACK_MODEL != GROQ_MODEL:
         models_to_try.append(GROQ_FALLBACK_MODEL)
 
-    last_error: Optional[Exception] = None
+    last_error = None
     for model_name in models_to_try:
         try:
             response = client.chat.completions.create(

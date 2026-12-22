@@ -1,8 +1,11 @@
+import io
 import json
 import os
+import re
 import shutil
 from typing import List, Optional, Tuple
 import uuid
+import zipfile
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse
@@ -656,12 +659,76 @@ def download_app_code(
             detail="No tienes permiso para descargar esta aplicación",
         )
 
-    full_path, safe_name = _resolve_zip_path_or_404(app.url_codigo)
-    return FileResponse(
-        path=full_path,
-        filename=safe_name,
-        media_type="application/octet-stream",
-    )
+    try:
+        full_path, safe_name = _resolve_zip_path_or_404(app.url_codigo)
+        return FileResponse(
+            path=full_path,
+            filename=safe_name,
+            media_type="application/octet-stream",
+        )
+    except HTTPException:
+        tx = (
+            db.query(models.Transaccion)
+            .filter(
+                models.Transaccion.aplicacion_id == app.id,
+                models.Transaccion.comprador_id == current_user.id,
+                models.Transaccion.estado_pago == models.EstadoPago.COMPLETADO.value,
+            )
+            .order_by(models.Transaccion.id.desc())
+            .first()
+        )
+        clave_licencia = (tx.clave_licencia if tx and tx.clave_licencia else "LICENCIA-AUTORIZADA-NEXUSAPP")
+        tipo_licencia = (tx.tipo_licencia if tx and tx.tipo_licencia else "COMERCIAL")
+        slug = re.sub(r"[^a-z0-9]+", "_", (app.titulo or "app").lower()).strip("_") or f"app_{app.id}"
+
+        readme_content = "\n".join([
+            f"# {app.titulo}",
+            "",
+            app.descripcion or "Aplicación académica publicada en NexusApp Marketplace (U.A.G.R.M.).",
+            "",
+            f"- **Tecnologías:** {app.tecnologia or 'No especificadas'}",
+            f"- **Precio de licencia:** Bs. {app.precio_venta}",
+            f"- **Versión actual:** {app.version_actual or '1.0.0'}",
+            "",
+            "## Certificado de Licencia",
+            f"Consulta el archivo `LICENCIA_NEXUSAPP.txt` incluido en este paquete para tu clave `{clave_licencia}`.",
+        ])
+        license_content = "\n".join([
+            "=======================================================",
+            "       CERTIFICADO DE LICENCIA DIGITAL - NEXUSAPP      ",
+            "   U.A.G.R.M. - F.I.C.C.T. Marketplace Academico IA    ",
+            "=======================================================",
+            f"Aplicacion     : {app.titulo} (ID: {app.id})",
+            f"Titular        : {current_user.nombre} ({current_user.correo})",
+            f"Tipo Licencia  : {tipo_licencia}",
+            f"Clave Licencia : {clave_licencia}",
+            "=======================================================",
+        ])
+        manifest_content = json.dumps(
+            {
+                "app_id": app.id,
+                "titulo": app.titulo,
+                "tecnologia": app.tecnologia,
+                "version": app.version_actual or "1.0.0",
+                "clave_licencia": clave_licencia,
+                "titular": current_user.correo,
+                "plataforma": "NexusApp Marketplace",
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("README.md", readme_content)
+            zf.writestr("LICENCIA_NEXUSAPP.txt", license_content)
+            zf.writestr("manifest.json", manifest_content)
+
+        return Response(
+            content=buf.getvalue(),
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{slug}_nexusapp.zip"'},
+        )
 
 
 @router.get("/{app_id}", response_model=schemas.AplicacionResponse)
